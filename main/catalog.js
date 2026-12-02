@@ -23,7 +23,11 @@ const SOURCES = [
 
 function get(url, accept, { timeout = 20000, maxRedirects = 5 } = {}) {
   return new Promise((resolve, reject) => {
-    const req = https.get(new URL(url), {
+    const u = new URL(url);
+    // The catalog carries the sha256 every download is checked against (PandaGet's own update
+    // included), so a redirect must not downgrade it to http either: checked on every hop.
+    if (u.protocol !== "https:") { reject(new Error("refusing a non-https catalog URL")); return; }
+    const req = https.get(u, {
       headers: { "User-Agent": "PandaGet-Desktop/" + app.getVersion(), Accept: accept, "Cache-Control": "no-cache", Pragma: "no-cache" },
       timeout
     }, res => {

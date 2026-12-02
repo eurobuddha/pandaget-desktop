@@ -18,10 +18,15 @@ function fixture() {
   const https = { get(url, opts, cb) {
     const req = new EventEmitter();
     req.destroy = e => req.emit('error', e);
-    requests.push({ respond(body) {
+    requests.push({ url: String(url), respond(body) {
       const res = Readable.from([Buffer.from(body)]);
       res.statusCode = 200;
       res.headers = { 'content-length': String(Buffer.byteLength(body)) };
+      cb(res);
+    }, redirect(location) {
+      const res = Readable.from([]);
+      res.statusCode = 302;
+      res.headers = { location };
       cb(res);
     } });
     return req;
@@ -80,4 +85,14 @@ test('large payload survives write-stream backpressure and is verified on disk',
   f.requests[0].respond(payload);
   const saved = await pending;
   assert.equal(digest(fs.readFileSync(saved)), digest(payload));
+});
+
+test('a redirect to http:// cannot downgrade the installer transfer; nothing saved or revealed', { timeout: 5000 }, async () => {
+  const f = fixture();
+  const pending = f.download(row('payload'), () => {});
+  f.requests[0].redirect('http://evil.example/App-1.2.3.dmg');
+  await assert.rejects(pending, /non-https/);
+  assert.equal(f.requests.length, 1, 'the http hop was never requested');
+  assert.deepEqual(fs.readdirSync(f.dir), []);
+  assert.equal(f.revealed.length, 0);
 });

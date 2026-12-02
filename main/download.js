@@ -22,7 +22,11 @@ function hex(buf) { return buf.toString("hex"); }
 /** GET with redirect following; streams body chunks to onData. Resolves on 200 end. */
 function stream(url, { timeout = 15 * 60_000, maxRedirects = 6 } = {}, onResponse) {
   return new Promise((resolve, reject) => {
-    const req = https.get(new URL(url), {
+    const u = new URL(url);
+    // Checked on EVERY hop: a redirect is a new URL, and one 302 to http:// must not downgrade the
+    // transfer of an installer (same rule as minimaCore Desktop's updater.js).
+    if (u.protocol !== "https:") { reject(new Error("refusing a non-https download")); return; }
+    const req = https.get(u, {
       headers: { "User-Agent": "PandaGet-Desktop/" + app.getVersion(), Accept: "*/*" },
       timeout
     }, res => {

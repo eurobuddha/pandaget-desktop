@@ -25,6 +25,9 @@ var PLATFORM = "Mac";        // "Mac" | "Windows" | "Linux" — matches the cata
 var APP_VERSION = "";        // this app's own running version (from app.getVersion)
 var SELF_PKG = "";           // catalog packageId of THIS app on this OS
 var CATALOG = null;          // { apps:[...], disclaimer }
+var PENDING = null;          // a background re-check's catalog, held while a detail page is open
+var LAST_CHECK = 0;          // when the catalog (and so PandaGet's own update) was last read
+var RECHECK_MS = 6 * 3600 * 1000;   // same cadence as minimaCore Desktop's updater
 var expanded = {};           // detail key -> show-all-versions
 var dl = {};                 // packageId -> { phase, percent, savedPath, error }
 var toastTimer = null;
@@ -53,10 +56,11 @@ function copyText(s) {
 
 // Desktop rows for THIS os: catalog `source` equals the platform (Mac/Windows/Linux). This
 // captures the desktop apps AND the PandaGet Desktop self-rows, and excludes every APK.
-function desktopItems() {
-  if (!CATALOG || !Array.isArray(CATALOG.apps)) return [];
+function desktopItems(cat) {
+  var c = cat || CATALOG;
+  if (!c || !Array.isArray(c.apps)) return [];
   var p = PLATFORM.toLowerCase();
-  return CATALOG.apps.filter(function (a) {
+  return c.apps.filter(function (a) {
     return String(a.source || "").trim().toLowerCase() === p;
   });
 }
@@ -72,14 +76,44 @@ function cmpVersion(a, b) {
   return 0;
 }
 // The catalog row for THIS running app (its own OS build), and whether it's newer than us.
-function selfRow() {
-  var items = desktopItems();
+function selfRow(cat) {
+  var items = desktopItems(cat);
   for (var i = 0; i < items.length; i++) if (items[i].packageId === SELF_PKG) return { it: items[i], key: i };
   return null;
 }
-function selfUpdate() {
+// An update the download step would refuse (no valid sha256, not https) is not an available update:
+// offering it would put a dead "Update" button in front of the user (minimaCore updater.js rule).
+function selfUpdate(cat) {
+  var s = selfRow(cat);
+  if (!s || !APP_VERSION || cmpVersion(s.it.version, APP_VERSION) <= 0) return null;
+  if (!/^[0-9a-f]{64}$/i.test(String(s.it.sha256 || "").trim())) return null;
+  if (!/^https:\/\//i.test(String(s.it.file || ""))) return null;
+  return s;
+}
+function isSelfUpdate(item) { var u = selfUpdate(); return !!u && u.it === item; }
+
+// ─── PandaGet's own update: the header pill + a silent 6 h re-check of the catalog ──
+function setCatalog(res) { CATALOG = res; PENDING = null; LAST_CHECK = Date.now(); drawPill(); }
+function drawPill() {
+  var u = selfUpdate(PENDING || CATALOG), b = el("hdrUpdate");
+  b.hidden = !u;
+  b.textContent = u ? ("Update " + u.it.version) : "";
+}
+// Open PandaGet's own row: its detail page is the update card (download → verify → reveal).
+function openSelf() {
+  if (PENDING) setCatalog(PENDING);
   var s = selfRow();
-  return (s && APP_VERSION && cmpVersion(s.it.version, APP_VERSION) > 0) ? s : null;
+  if (!s) { goList(); return; }
+  if ((location.hash || "").replace(/^#\/?/, "") === String(s.key)) route(); else goDetail(s.key);
+}
+// Background: never an error in front of the user. While a detail page is open the new catalog is
+// held (row keys are indices into it) and adopted on the way back to the list; the pill shows now.
+function backgroundCheck() {
+  window.pandaget.catalog().then(function (res) {
+    if (!res || !res.ok) return;
+    if (el("detailView").style.display !== "none") { PENDING = res; drawPill(); return; }
+    setCatalog(res); render();
+  }).catch(function () {});
 }
 
 function descText(d) { if (Array.isArray(d)) d = d.join(" "); return d ? String(d) : ""; }
@@ -112,6 +146,7 @@ function showList() {
   el("detailView").style.display = "none";
   el("listView").style.display = "block";
   el("error").style.display = "none";
+  if (PENDING) setCatalog(PENDING);
   if (CATALOG) render(); else load();
 }
 
@@ -119,7 +154,7 @@ function load() {
   el("loading").style.display = "block";
   window.pandaget.catalog().then(function (res) {
     if (!res || !res.ok) { showError(res && res.error ? ("Could not reach the catalog: " + res.error) : "Could not reach the catalog."); return; }
-    CATALOG = res;
+    setCatalog(res);
     route();
   }).catch(function (e) { showError("Could not reach the catalog: " + (e && e.message || e)); });
 }
@@ -187,10 +222,10 @@ function rowFor(item, key) {
   var isSelf = item.packageId === SELF_PKG && APP_VERSION;
   if (d && d.phase === "saved") { st.className = "state saved"; st.textContent = "Saved to Downloads"; }
   else if (d && d.phase === "downloading") { st.textContent = "Downloading… " + (d.percent || 0) + "%"; }
-  else if (isSelf && cmpVersion(item.version, APP_VERSION) > 0) {
+  else if (isSelfUpdate(item)) {
     st.className = "state upd"; st.textContent = "Update available → v" + item.version + " (you have v" + APP_VERSION + ")";
   }
-  else if (isSelf) { st.className = "state saved"; st.textContent = "Installed · v" + APP_VERSION + " · up to date"; }
+  else if (isSelf && cmpVersion(item.version, APP_VERSION) <= 0) { st.className = "state saved"; st.textContent = "Installed · v" + APP_VERSION + " · up to date"; }
   else { st.textContent = "v" + (item.version || "?") + "  ·  " + (item.source || "Desktop"); }
   mid.appendChild(st);
   r.appendChild(mid);
@@ -317,7 +352,7 @@ function actionArea(item, key) {
   }
 
   var isSelf = item.packageId === SELF_PKG && APP_VERSION;
-  var isUpd = isSelf && cmpVersion(item.version, APP_VERSION) > 0;
+  var isUpd = isSelfUpdate(item);
   var dbtn = document.createElement("button"); dbtn.className = "abtn";
   dbtn.textContent = isUpd ? ("Update to v" + item.version) : (isSelf ? ("Re-download v" + item.version) : ("Download for " + PLATFORM));
   dbtn.onclick = function () { startDownload(item, key); };
@@ -336,7 +371,33 @@ function actionArea(item, key) {
     var err = document.createElement("div"); err.className = "stateline err"; err.textContent = d.error;
     wrap.appendChild(err);
   }
+  if (isSelf) wrap.appendChild(updateCard(item, isUpd));
   return wrap;
+}
+
+// PandaGet's own row doubles as its update card (this app has no Settings screen): where it stands
+// against the catalog, and a "Check now" that re-reads the catalog on demand.
+function updateCard(item, isUpd) {
+  var box = document.createElement("div");
+  var chk = document.createElement("button"); chk.className = "sbtn"; chk.textContent = "Check for updates";
+  var st = document.createElement("div"); st.className = "stateline";
+  var when = LAST_CHECK ? " (checked " + new Date(LAST_CHECK).toLocaleTimeString() + ")" : "";
+  st.textContent = isUpd ? ("A newer PandaGet is in the catalog" + when + ".")
+    : cmpVersion(item.version, APP_VERSION) > 0 ? ("v" + item.version + " is listed without a valid https link and SHA-256, so it is not offered" + when + ".")
+    : ("You run the newest build, v" + APP_VERSION + when + ".");
+  chk.onclick = function () {
+    chk.disabled = true; st.className = "stateline"; st.textContent = "Checking…";
+    window.pandaget.catalog().then(function (res) {
+      if (!res || !res.ok) throw new Error((res && res.error) || "network error");
+      setCatalog(res);
+      openSelf();
+    }).catch(function (e) {
+      chk.disabled = false; st.className = "stateline err";
+      st.textContent = "Could not read the catalog (" + ((e && e.message) || e) + "). Running v" + APP_VERSION + ".";
+    });
+  };
+  box.appendChild(chk); box.appendChild(st);
+  return box;
 }
 
 function startDownload(item, key) {
@@ -396,7 +457,7 @@ function refreshCatalog() {
   window.pandaget.catalog().then(function (res) {
     if (btn) btn.classList.remove("spin");
     if (res && res.ok) {
-      CATALOG = res;
+      setCatalog(res);
       if ((location.hash || "") !== "") location.hash = "";   // back to list (fires route → render)
       else showList();
       toast("Catalog refreshed.");
@@ -409,10 +470,13 @@ function refreshCatalog() {
 // ─── Boot ─────────────────────────────────────────────────────────────────────
 el("phoneLink").onclick = function () { window.pandaget.openExternal(PANDAAPPS_URL); };
 el("refreshBtn").onclick = refreshCatalog;
+el("hdrUpdate").onclick = openSelf;
 window.addEventListener("hashchange", route);
 Promise.all([window.pandaget.platform(), window.pandaget.appVersion()]).then(function (r) {
   PLATFORM = r[0] || "Mac";
   APP_VERSION = r[1] || "";
   SELF_PKG = "com.eurobuddha.pandaget.desktop." + (PLATFORM === "Mac" ? "mac" : PLATFORM === "Windows" ? "win" : "linux");
+  if (APP_VERSION) el("hdrVer").textContent = "v" + APP_VERSION;
   load();
+  setInterval(backgroundCheck, RECHECK_MS);
 });

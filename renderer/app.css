@@ -23,6 +23,14 @@ button{font-family:inherit}
 .bar .titles{flex:1; min-width:0}
 .bar h1{font-size:20px; font-weight:700; color:var(--accent); letter-spacing:-.01em; line-height:1.25}
 .bar .sub{color:var(--dim); font-size:12px; margin-top:2px}
+/* Version pill + "Update <ver>" pill (minimaCore Desktop's .hdr__ver / .hdr__update, in this palette) */
+.hdr__ver{font-family:ui-monospace,Menlo,monospace; font-size:10.5px; font-weight:400; letter-spacing:.04em;
+  color:var(--dim); background:transparent; margin-left:8px; padding:2px 6px; border:1px solid var(--border);
+  border-radius:100px; vertical-align:middle; -webkit-app-region:no-drag; user-select:text}
+.hdr__ver:empty{display:none}
+.hdr__update{cursor:pointer; border-color:var(--accent); color:var(--accent); margin-left:6px}
+.hdr__update:hover{background:var(--accent); color:var(--on-accent)}
+.hdr__update[hidden]{display:none}
 .bar .back{
   background:none; border:none; color:var(--accent); font-size:26px; line-height:1;
   padding:2px 14px 6px 6px; cursor:pointer;
