@@ -23,6 +23,14 @@ function fixture() {
       res.statusCode = 200;
       res.headers = headers || { 'content-length': String(Buffer.byteLength(body)) };
       cb(res);
+    }, fail(err) {
+      // headers arrive, one chunk is written, then the connection drops
+      const res = new Readable({ read() {} });
+      res.statusCode = 200;
+      res.headers = { 'content-length': '1000' };
+      cb(res);
+      res.push(Buffer.from('partial'));
+      setImmediate(() => res.destroy(err));
     }, redirect(location) {
       const res = Readable.from([]);
       res.statusCode = 302;
@@ -31,12 +39,19 @@ function fixture() {
     } });
     return req;
   } };
-  const context = { module: { exports: {} }, URL, require(name) {
+  const context = { module: { exports: {} }, URL, process, require(name) {
     return name === 'electron' ? electron : name === 'https' ? https : require(name);
   } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../main/download.js'), 'utf8'), context);
-  return { dir, requests, revealed, download: context.module.exports.downloadInstaller };
+  return { dir, requests, revealed, download: context.module.exports.downloadInstaller,
+    selfAssetUrl: context.module.exports.selfAssetUrl };
 }
+const settle = () => new Promise(r => setTimeout(r, 150));
+// Occupy every libuv threadpool thread so the write stream's open() is queued behind them. That makes
+// the 0.1.5 race deterministic: the abort's cleanup unlink ran before the open, which then created
+// a stray .part. (The reviewer hit it 2 runs in 5 under load; jammed, it happens every time.)
+const jamThreadpool = () => Promise.all(Array.from({ length: Number(process.env.UV_THREADPOOL_SIZE || 4) * 2 },
+  () => new Promise(r => crypto.pbkdf2('x', 'y', 200000, 64, 'sha512', r))));
 const digest = b => crypto.createHash('sha256').update(b).digest('hex');
 const row = (body, host = 'one.example') => ({ file: `https://${host}/App-1.2.3.dmg`, packageId: host, sha256: digest(body) });
 
@@ -106,11 +121,13 @@ test('a 302 to the local node RPC (http://127.0.0.1) is refused and never reques
   assert.deepEqual(fs.readdirSync(f.dir), []);
 });
 
-test('a body larger than its declared content-length is aborted; nothing saved or revealed', { timeout: 5000 }, async () => {
+test('a body larger than its declared content-length is aborted; nothing saved or revealed', { timeout: 15000 }, async () => {
   const f = fixture();
   const pending = f.download(row('far more bytes than declared'), () => {});
+  const jam = jamThreadpool();
   f.requests[0].respond('far more bytes than declared', { 'content-length': '4' });
   await assert.rejects(pending, /declared size/);
+  await jam; await settle();   // the write stream's async open must not recreate the .part after cleanup
   assert.deepEqual(fs.readdirSync(f.dir), []);
   assert.equal(f.revealed.length, 0);
 });
@@ -121,4 +138,44 @@ test('a declared size over the 1 GB hard cap is refused before anything is writt
   f.requests[0].respond('x', { 'content-length': String(1024 * 1024 * 1024 + 1) });
   await assert.rejects(pending, /over 1 GB/);
   assert.deepEqual(fs.readdirSync(f.dir), []);
+});
+
+test('a connection dropped mid-body leaves no stray .part behind', { timeout: 15000 }, async () => {
+  const f = fixture();
+  const pending = f.download(row('whatever'), () => {});
+  const jam = jamThreadpool();
+  f.requests[0].fail(new Error('socket hang up'));
+  await assert.rejects(pending, /socket hang up/);
+  await jam; await settle();
+  assert.deepEqual(fs.readdirSync(f.dir), []);
+  assert.equal(f.revealed.length, 0);
+});
+
+test('a PandaGet self row is downloaded ONLY from its pinned release asset (main-side guard)', { timeout: 5000 }, async () => {
+  const f = fixture();
+  const sha256 = digest('x');
+  for (const bad of [
+    { packageId: 'com.eurobuddha.pandaget.desktop.mac', version: '0.1.9', file: 'https://evil.example/PandaGet-0.1.9-arm64-notarized.dmg' },
+    { packageId: 'com.eurobuddha.pandaget.desktop.mac', version: '0.1.9', file: 'https://github.com/someone/pandaget-desktop/releases/download/v0.1.9/PandaGet-0.1.9-arm64-notarized.dmg' },
+    { packageId: 'not.pandaget', version: '0.1.9', file: 'https://evil.example/PandaGet-0.1.9-arm64-notarized.dmg' },
+  ]) {
+    await assert.rejects(f.download({ ...bad, sha256 }, () => {}), /not PandaGet's own release asset/, bad.file);
+  }
+  assert.equal(f.requests.length, 0, 'nothing was requested');
+  const good = f.download({ packageId: 'com.eurobuddha.pandaget.desktop.mac', version: '0.1.9', file: f.selfAssetUrl('0.1.9'), sha256 }, () => {});
+  assert.equal(f.requests.length, 1, 'the pinned asset is fetched');
+  f.requests[0].respond('x');
+  await good;
+});
+
+
+test('an installer 302 with a malformed Location rejects cleanly; no uncaught exception, no .part', { timeout: 5000 }, async () => {
+  const f = fixture();
+  const pending = f.download(row('payload'), () => {});
+  setImmediate(() => f.requests[0].redirect('https://exa mple.com/x'));   // async, like a real response
+  await assert.rejects(pending, /bad redirect/);
+  await settle();
+  assert.equal(f.requests.length, 1);
+  assert.deepEqual(fs.readdirSync(f.dir), []);
+  assert.equal(f.revealed.length, 0);
 });

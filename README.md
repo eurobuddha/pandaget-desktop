@@ -33,7 +33,8 @@ It has no separate feed. Since 0.1.4 it works like minimaCore Desktop's updater:
   newer build with a valid SHA-256 whose file is exactly this repo's release asset for that
   version (`PandaGet-<v>-arm64-notarized.dmg`, `PandaGet.Setup.<v>.exe`, `PandaGet-<v>.AppImage`
   under `github.com/eurobuddha/pandaget-desktop/releases/download/v<v>/`); any other row is not
-  offered;
+  offered and gets no download button, and since 0.1.6 the main process refuses to download a
+  PandaGet installer from anywhere else as well;
 - the pill opens PandaGet's own row, which acts as the update card: **Update to v…** downloads,
   verifies and reveals the installer, and **Check for updates** reads the catalog again;
 - the catalog is read again every 6 hours in the background. A failed background check stays

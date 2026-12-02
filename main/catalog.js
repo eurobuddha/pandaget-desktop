@@ -36,7 +36,12 @@ function get(url, accept, { timeout = 20000, maxRedirects = 5 } = {}) {
     }, res => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && maxRedirects > 0) {
         res.resume();
-        return get(new URL(res.headers.location, url).toString(), accept, { timeout, maxRedirects: maxRedirects - 1 }).then(resolve, reject);
+        // A malformed Location throws in new URL(); inside this response callback that would escape the
+        // promise as an uncaught exception (main-process error dialog, a check that never settles).
+        let next;
+        try { next = new URL(res.headers.location, url).toString(); } catch (e) { reject(new Error("bad redirect from the catalog host")); return; }
+        get(next, accept, { timeout, maxRedirects: maxRedirects - 1 }).then(resolve, reject);
+        return;
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error("HTTP " + res.statusCode)); }
       const chunks = [];

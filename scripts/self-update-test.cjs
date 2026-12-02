@@ -7,21 +7,26 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+let made = [];
 function elem() {
-  return { style: {}, hidden: false, textContent: '', innerHTML: '', className: '',
+  const e = { style: {}, hidden: false, textContent: '', innerHTML: '', className: '',
     classList: { add() {}, remove() {} }, appendChild() {}, replaceWith() {}, scrollIntoView() {} };
+  made.push(e);
+  return e;
 }
 function load(catalogReply) {
   const els = {};
-  const document = { getElementById: id => (els[id] = els[id] || elem()), createElement: () => elem() };
+  const document = { getElementById: id => (els[id] = els[id] || elem()), createElement: () => elem(),
+    createTextNode: t => ({ textContent: t }) };
   const pandaget = { platform: () => new Promise(() => {}), appVersion: () => new Promise(() => {}),
-    catalog: () => Promise.resolve(catalogReply), onProgress() {} };
+    catalog: () => Promise.resolve(catalogReply), onProgress() {}, download: r => { downloads.push(r.file); return new Promise(() => {}); } };
+  const downloads = [];
   const ctx = { document, window: { pandaget, addEventListener() {} }, location: { hash: '' }, navigator: {},
     setTimeout, clearTimeout, setInterval() {}, Promise, console };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8'), ctx);
   ctx.PLATFORM = 'Mac'; ctx.APP_VERSION = '0.1.4'; ctx.SELF_PKG = 'com.eurobuddha.pandaget.desktop.mac';
-  return { ctx, els };
+  return { ctx, els, downloads };
 }
 const SHA = 'a'.repeat(64);
 const self = over => ({ apps: [{ packageId: 'com.eurobuddha.pandaget.desktop.mac', source: 'Mac', version: '0.1.5',
@@ -78,4 +83,35 @@ test('the expected asset name per OS matches what release-desktop.sh publishes',
   ctx.PLATFORM = 'Windows'; assert.equal(ctx.selfAssetUrl('0.1.5'), base + 'PandaGet.Setup.0.1.5.exe');
   ctx.PLATFORM = 'Linux'; assert.equal(ctx.selfAssetUrl('0.1.5'), base + 'PandaGet-0.1.5.AppImage');
   assert.equal(ctx.selfAssetUrl('0.1.5/../../x'), null);
+});
+
+test('a NEWER self row that fails the pin gets no download button at all', () => {
+  const { ctx, downloads } = load();
+  const item = self({ version: '0.1.9', file: 'https://evil.example/PandaGet-0.1.9-arm64-notarized.dmg' }).apps[0];
+  ctx.setCatalog({ ok: true, apps: [item] });
+  made = [];
+  ctx.actionArea(item, 0);
+  assert.equal(made.filter(e => e.className === 'abtn').length, 0, 'no primary download/update button');
+  assert.ok(made.some(e => /not offered/.test(e.textContent)), 'the card says why');
+  for (const e of made) if (typeof e.onclick === 'function' && e.textContent !== 'Check for updates') e.onclick();
+  assert.deepEqual(downloads, []);
+});
+
+test('showError renders a catalog error as text, never as HTML', () => {
+  const { ctx, els } = load();
+  ctx.showError('Could not reach the catalog: <img src=x onerror=alert(1)>');
+  assert.ok(!String(els.error.innerHTML).includes('<img'), 'not injected as HTML');
+  assert.match(els.error.textContent, /<img src=x/);
+});
+
+test('renderer and main pin the same self asset URL on every OS', () => {
+  const { ctx } = load();
+  const vmm = require('node:vm');
+  const mod = { exports: {} };
+  vmm.runInNewContext(fs.readFileSync(path.join(__dirname, '../main/download.js'), 'utf8'), { module: mod, URL, process,
+    require: n => n === 'electron' ? { app: {}, shell: {} } : require(n) });
+  for (const [plat, node] of [['Mac', 'darwin'], ['Windows', 'win32'], ['Linux', 'linux']]) {
+    ctx.PLATFORM = plat;
+    assert.equal(ctx.selfAssetUrl('0.1.6'), mod.exports.selfAssetUrl('0.1.6', node), plat);
+  }
 });

@@ -47,3 +47,9 @@ test('a catalog response over 16 MB is cut off and the next source answers', asy
   const got = await c.fetchCatalog();
   assert.equal(got.source, RAW);
 });
+
+test('a 302 with a malformed Location rejects cleanly (no uncaught exception) and the next source answers', { timeout: 5000 }, async () => {
+  const c = load({ [API]: { status: 302, headers: { location: 'https://exa mple.com/x' } }, [RAW]: { body: GOOD } });
+  const got = await c.fetchCatalog();
+  assert.equal(got.source, RAW);
+});

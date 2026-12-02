@@ -209,10 +209,13 @@ function render() {
 function showError(extra) {
   el("loading").style.display = "none";
   var e = el("error");
-  e.innerHTML = (extra ? (extra + " ") : "Could not load the catalog. ") + '<a id="retry">Try again</a>.';
+  // textContent: `extra` can carry a slice of a catalog response, which is not ours to render as HTML.
+  e.textContent = (extra ? (extra + " ") : "Could not load the catalog. ");
+  var r = document.createElement("a"); r.id = "retry"; r.textContent = "Try again";
+  r.onclick = function () { CATALOG = null; showList(); };
+  e.appendChild(r);
+  e.appendChild(document.createTextNode("."));
   e.style.display = "block";
-  var r = document.getElementById("retry");
-  if (r) r.onclick = function () { CATALOG = null; showList(); };
 }
 
 // ─── Rows (icon · name/state · chevron) ──────────────────────────────────────
@@ -363,6 +366,12 @@ function actionArea(item, key) {
 
   var isSelf = item.packageId === SELF_PKG && APP_VERSION;
   var isUpd = isSelfUpdate(item);
+  // A NEWER PandaGet row that failed the pin (wrong repo/host/name, bad sha256) gets no download
+  // button at all: only the update card, which says why it is not offered.
+  if (isSelf && !isUpd && cmpVersion(item.version, APP_VERSION) > 0) {
+    wrap.appendChild(updateCard(item, false));
+    return wrap;
+  }
   var dbtn = document.createElement("button"); dbtn.className = "abtn";
   dbtn.textContent = isUpd ? ("Update to v" + item.version) : (isSelf ? ("Re-download v" + item.version) : ("Download for " + PLATFORM));
   dbtn.onclick = function () { startDownload(item, key); };
