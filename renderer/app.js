@@ -81,14 +81,24 @@ function selfRow(cat) {
   for (var i = 0; i < items.length; i++) if (items[i].packageId === SELF_PKG) return { it: items[i], key: i };
   return null;
 }
-// An update the download step would refuse (no valid sha256, not https) is not an available update:
+// An update the download step would refuse (no valid sha256) or that is not this app's own release
+// asset (wrong repo, host, tag or file name; any http link) is not an available update:
 // offering it would put a dead "Update" button in front of the user (minimaCore updater.js rule).
 function selfUpdate(cat) {
   var s = selfRow(cat);
   if (!s || !APP_VERSION || cmpVersion(s.it.version, APP_VERSION) <= 0) return null;
   if (!/^[0-9a-f]{64}$/i.test(String(s.it.sha256 || "").trim())) return null;
-  if (!/^https:\/\//i.test(String(s.it.file || ""))) return null;
+  if (String(s.it.file || "") !== selfAssetUrl(s.it.version)) return null;
   return s;
+}
+// The ONLY file PandaGet will offer as its own update: this repo's release for that version, under the
+// asset name release-desktop.sh publishes for this OS. A catalog row pointing anywhere else is not offered.
+function selfAssetUrl(ver) {
+  var v = String(ver || "");
+  if (!/^\d+\.\d+\.\d+$/.test(v)) return null;
+  var name = PLATFORM === "Mac" ? "PandaGet-" + v + "-arm64-notarized.dmg"
+           : PLATFORM === "Windows" ? "PandaGet.Setup." + v + ".exe" : "PandaGet-" + v + ".AppImage";
+  return "https://github.com/eurobuddha/pandaget-desktop/releases/download/v" + v + "/" + name;
 }
 function isSelfUpdate(item) { var u = selfUpdate(); return !!u && u.it === item; }
 
@@ -383,7 +393,7 @@ function updateCard(item, isUpd) {
   var st = document.createElement("div"); st.className = "stateline";
   var when = LAST_CHECK ? " (checked " + new Date(LAST_CHECK).toLocaleTimeString() + ")" : "";
   st.textContent = isUpd ? ("A newer PandaGet is in the catalog" + when + ".")
-    : cmpVersion(item.version, APP_VERSION) > 0 ? ("v" + item.version + " is listed without a valid https link and SHA-256, so it is not offered" + when + ".")
+    : cmpVersion(item.version, APP_VERSION) > 0 ? ("v" + item.version + " is listed, but not as PandaGet's own release asset with a valid SHA-256, so it is not offered" + when + ".")
     : ("You run the newest build, v" + APP_VERSION + when + ".");
   chk.onclick = function () {
     chk.disabled = true; st.className = "stateline"; st.textContent = "Checking…";

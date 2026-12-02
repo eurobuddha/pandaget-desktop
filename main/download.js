@@ -16,6 +16,8 @@ const path = require("path");
 const crypto = require("crypto");
 
 const activeDestinations = new Set();
+// No desktop installer in the family is near this; it bounds a transfer that declares no length.
+const MAX_BYTES = 1024 * 1024 * 1024;
 
 function hex(buf) { return buf.toString("hex"); }
 
@@ -69,8 +71,16 @@ async function downloadInstaller(row, emit) {
 
     await stream(url, {}, (res, resolve, reject) => {
       total = parseInt(res.headers["content-length"] || "0", 10) || 0;
+      if (total > MAX_BYTES) { res.destroy(); reject(new Error("Refusing an installer over 1 GB")); return; }
+      // Never write more than the server declared (or the hard cap when it declared nothing).
+      const limit = total > 0 ? total : MAX_BYTES;
       const out = fs.createWriteStream(part);
       res.on("data", chunk => {
+        if (got + chunk.length > limit) {
+          res.destroy(); out.destroy();
+          reject(new Error("Download is larger than " + (total > 0 ? "its declared size" : "1 GB") + " — aborted"));
+          return;
+        }
         if (!out.write(chunk)) res.pause();
         md.update(chunk);
         got += chunk.length;

@@ -14,6 +14,9 @@ const RAW_URL = "https://raw.githubusercontent.com/eurobuddha/minima-core-apks/m
 const IPFS_OWN = "https://ipfs.eurobuddha.com/apks/apks.json";
 const IPFS_PUBLIC = "https://ipfs.io/ipns/ipfs.eurobuddha.com/apks/apks.json";
 
+// apks.json is ~100 KB; anything this big is not the catalog. Buffered in memory, so it is capped.
+const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
+
 const SOURCES = [
   { url: API_URL, accept: "application/vnd.github.raw" },  // GitHub API
   { url: RAW_URL, accept: "application/json" },            // raw CDN
@@ -37,8 +40,14 @@ function get(url, accept, { timeout = 20000, maxRedirects = 5 } = {}) {
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error("HTTP " + res.statusCode)); }
       const chunks = [];
-      res.on("data", c => chunks.push(c));
+      let got = 0;
+      res.on("data", c => {
+        got += c.length;
+        if (got > MAX_CATALOG_BYTES) { res.destroy(); reject(new Error("catalog response over 16 MB")); return; }
+        chunks.push(c);
+      });
       res.on("end", () => resolve(Buffer.concat(chunks)));
+      res.on("error", reject);   // a dropped connection mid-body: a rejection, never an uncaught error dialog
     });
     req.on("timeout", () => req.destroy(new Error("timeout")));
     req.on("error", reject);

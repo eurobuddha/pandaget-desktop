@@ -22,15 +22,18 @@ same reason to exist (a store that can't install anything can't misbehave).
 Version 0.1.3 requires a valid catalog SHA-256 before downloading. Transfers targeting the same
 filename cannot overlap; failures preserve an existing installer and allow retry. The stream
 respects disk backpressure. Since 0.1.4 every hop of the catalog and installer transfers, redirects
-included, must be https. `npm test` checks these cases without contacting a live server.
+included, must be https, so loopback (a local node's RPC) is never reachable. Since 0.1.5 a download
+may not exceed its declared content-length (1 GB hard cap) and a catalog response is capped at 16 MB. `npm test` checks these cases without contacting a live server.
 
 ## Updating PandaGet itself
 
 PandaGet updates itself from its own catalog row (`com.eurobuddha.pandaget.desktop.mac|win|linux`).
 It has no separate feed. Since 0.1.4 it works like minimaCore Desktop's updater:
 - the header shows a `v<version>` pill, plus an **Update &lt;version&gt;** pill when the catalog has a
-  newer build with an https link and a valid SHA-256 (a build the download step would refuse is
-  not offered);
+  newer build with a valid SHA-256 whose file is exactly this repo's release asset for that
+  version (`PandaGet-<v>-arm64-notarized.dmg`, `PandaGet.Setup.<v>.exe`, `PandaGet-<v>.AppImage`
+  under `github.com/eurobuddha/pandaget-desktop/releases/download/v<v>/`); any other row is not
+  offered;
 - the pill opens PandaGet's own row, which acts as the update card: **Update to v…** downloads,
   verifies and reveals the installer, and **Check for updates** reads the catalog again;
 - the catalog is read again every 6 hours in the background. A failed background check stays

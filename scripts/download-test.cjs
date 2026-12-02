@@ -18,10 +18,10 @@ function fixture() {
   const https = { get(url, opts, cb) {
     const req = new EventEmitter();
     req.destroy = e => req.emit('error', e);
-    requests.push({ url: String(url), respond(body) {
+    requests.push({ url: String(url), respond(body, headers) {
       const res = Readable.from([Buffer.from(body)]);
       res.statusCode = 200;
-      res.headers = { 'content-length': String(Buffer.byteLength(body)) };
+      res.headers = headers || { 'content-length': String(Buffer.byteLength(body)) };
       cb(res);
     }, redirect(location) {
       const res = Readable.from([]);
@@ -95,4 +95,30 @@ test('a redirect to http:// cannot downgrade the installer transfer; nothing sav
   assert.equal(f.requests.length, 1, 'the http hop was never requested');
   assert.deepEqual(fs.readdirSync(f.dir), []);
   assert.equal(f.revealed.length, 0);
+});
+
+test('a 302 to the local node RPC (http://127.0.0.1) is refused and never requested', { timeout: 5000 }, async () => {
+  const f = fixture();
+  const pending = f.download(row('payload'), () => {});
+  f.requests[0].redirect('http://127.0.0.1:9005/send?address=0xFF&amount=1');
+  await assert.rejects(pending, /non-https/);
+  assert.equal(f.requests.length, 1, 'the loopback hop was never requested');
+  assert.deepEqual(fs.readdirSync(f.dir), []);
+});
+
+test('a body larger than its declared content-length is aborted; nothing saved or revealed', { timeout: 5000 }, async () => {
+  const f = fixture();
+  const pending = f.download(row('far more bytes than declared'), () => {});
+  f.requests[0].respond('far more bytes than declared', { 'content-length': '4' });
+  await assert.rejects(pending, /declared size/);
+  assert.deepEqual(fs.readdirSync(f.dir), []);
+  assert.equal(f.revealed.length, 0);
+});
+
+test('a declared size over the 1 GB hard cap is refused before anything is written', { timeout: 5000 }, async () => {
+  const f = fixture();
+  const pending = f.download(row('x'), () => {});
+  f.requests[0].respond('x', { 'content-length': String(1024 * 1024 * 1024 + 1) });
+  await assert.rejects(pending, /over 1 GB/);
+  assert.deepEqual(fs.readdirSync(f.dir), []);
 });
